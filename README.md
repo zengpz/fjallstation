@@ -10,9 +10,9 @@ Fjällstation distributes data and RL environments for large-scale LLM training 
 |---|---|
 | `fjallstation.Corpus()` | domain text, for training on raw text |
 | `fjallstation.Instruct()` | chats with questions and answers, for supervised fine-tuning (SFT) |
-| `fjallstation.Env()` | modelling tasks with a reward, for reinforcement learning (RL) |
+| `fjallstation.Env()` | modelling tasks, for reinforcement learning with verifiable rewards (RLVR) |
 
-`Env()` runs on two more parts of the package: a task image (OpenModelica with its libraries) and a server (it gives the tasks and the rewards).
+`Env()` runs on two more parts of the package: a task image (OpenModelica with its libraries) and a server (it gives the tasks and the rewards). The reward is verifiable: OpenModelica compiles and simulates the submitted model, and the server compares its outputs with reference values. No person and no language model judges the model.
 
 You bring the data: one folder in a [simple format](https://github.com/zengpz/fjallstation/blob/main/docs/data.md). The same parts run on one workstation or on several machines.
 
@@ -42,7 +42,7 @@ for doc in fjallstation.Corpus():
 for row in fjallstation.Instruct():
     llm.train_on_chat(row["messages"])
 
-# 3. RL on tasks with a reward
+# 3. RLVR on tasks with a verifiable reward
 env = fjallstation.Env()
 for episode in range(1000):
     task = env.reset()                             # a task and a fresh container
@@ -60,7 +60,7 @@ A [first episode that you can run](https://github.com/zengpz/fjallstation/blob/m
 
 - [The data folder](https://github.com/zengpz/fjallstation/blob/main/docs/data.md): the format, the examples, and how to make tasks of your own.
 - [One episode, step by step](https://github.com/zengpz/fjallstation/blob/main/docs/protocol.md): a first episode with Python and with a shell, who runs as whom, and use on several machines.
-- [The reward](https://github.com/zengpz/fjallstation/blob/main/docs/scoring.md): the two parts of the reward and the rule behind them.
+- [The verifiable reward](https://github.com/zengpz/fjallstation/blob/main/docs/scoring.md): the two parts of the reward and the rule behind them.
 
 ## Licence
 
