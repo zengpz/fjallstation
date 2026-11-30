@@ -1,8 +1,8 @@
 """The server side of Env: it gives tasks and it scores results. It runs no simulation.
 
-    fjallstation server --store <store folder>          (or: python -m fjallstation.server --store <store folder>)
+    fjallstation server --fardkost <folder>          (or: python -m fjallstation.server --fardkost <folder>)
 
-The server reads the task sets of the store: `env/tasks` and each set `env/tasks-<name>`. A client asks for a task
+The server reads the task sets of the Färdkost folder: `env/tasks` and each set `env/tasks-<name>`. A client asks for a task
 and gets a task file: the prompt, the name of the image, the library files to hide, the settings that the submit
 command of the image needs, the data files of a task with measured data, a ticket for this task instance, and
 the address for the result. The container of the client tries the model of its agent and makes a result file:
@@ -74,10 +74,10 @@ def check_task(row: dict, spec: dict, table: dict) -> None:
             raise ValueError(f"the reference values of {name} are missing, or their count is not the count of the times")
 
 
-def load_tasks(store: Path) -> dict:
+def load_tasks(fardkost: Path) -> dict:
     """The tasks of the sets `env/tasks` and `env/tasks-<name>`, by task id."""
     tasks = {}
-    for f in sorted(glob.glob(str(Path(store) / "env" / "tasks*" / "part-*.parquet"))):
+    for f in sorted(glob.glob(str(Path(fardkost) / "env" / "tasks*" / "part-*.parquet"))):
         if not re.fullmatch(r"tasks(-[a-z0-9-]+)?", Path(f).parent.name):      # not a folder of a build in work
             continue
         for row in pq.read_table(f).to_pylist():
@@ -98,7 +98,7 @@ def load_tasks(store: Path) -> dict:
                 raise ValueError(f"Task {row.get('id')!r} in {f}: {fault}") from None
             tasks[row["id"]] = {**row, "spec": spec, "reference_outputs": reference}
     if not tasks:
-        raise FileNotFoundError(f"No task in {Path(store) / 'env'}. The server needs a set such as env/tasks-<name> (see docs/data.md).")
+        raise FileNotFoundError(f"No task in {Path(fardkost) / 'env'}. The server needs a set such as env/tasks-<name> (see docs/data.md).")
     return tasks
 
 
@@ -231,14 +231,14 @@ def serve(station: Station, host: str = "127.0.0.1", port: int = 8040) -> Thread
 
 def main(argv: list | None = None) -> None:
     parser = argparse.ArgumentParser(prog="fjallstation server", description=__doc__.split("\n")[0])
-    parser.add_argument("--store", type=Path, default=Path("store"), help="the folder with the data; the server reads its env/ part (default: ./store)")
+    parser.add_argument("--fardkost", type=Path, default=Path("fardkost"), help="the folder with the data; the server reads its env/ part (default: ./fardkost)")
     parser.add_argument("--data", type=Path, default=Path("rewards"), help="folder for the reward record (default: ./rewards)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8040)
     parser.add_argument("--image", default=IMAGE, help="the image version that the clients must use")
     parser.add_argument("--seed", type=int, help="fixes the order of the sampled tasks")
     args = parser.parse_args(argv)
-    station = Station(load_tasks(args.store), args.data, args.image, args.seed)
+    station = Station(load_tasks(args.fardkost), args.data, args.image, args.seed)
     server = serve(station, args.host, args.port)
     print(f"fjallstation server: {len(station.tasks)} tasks, image {station.image}, http://{args.host}:{args.port}", flush=True)
     try:

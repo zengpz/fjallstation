@@ -22,9 +22,9 @@ You need Python 3.10 or later and Docker. Tested on Linux.
 
 ```bash
 pip install fjallstation
-fjallstation image                    # build the task image; the first build takes some minutes
-fjallstation example ./store          # the example store: five texts, five chats, five tasks
-fjallstation server --store ./store   # the server; keep it running in this terminal
+fjallstation image                          # build the task image; the first build takes some minutes
+fjallstation example ./fardkost             # the example data: five texts, five chats, five tasks
+fjallstation server --fardkost ./fardkost   # the server; keep it running in this terminal
 ```
 
 Then your training code uses it. A mock-up: the model, the agent and the training steps are yours.

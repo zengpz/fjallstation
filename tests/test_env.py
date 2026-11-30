@@ -22,9 +22,9 @@ REF = {"time": [0.0, 5.0, 10.0], "T": [20.0, 21.0, 22.0]}
 def server(tmp_path):
     rows = [{"id": f"t-{i}", "prompt": f"Build room {i}.", "model_name": "Room", "spec": json.dumps(SPEC), "reference_code": "hidden",
              "reference_outputs": json.dumps(REF), "source_id": f"bldg-room-{i}"} for i in range(3)]
-    (tmp_path / "store/env/tasks").mkdir(parents=True)
-    pq.write_table(pa.Table.from_pylist(rows), tmp_path / "store/env/tasks/part-00000.parquet")
-    station = app.Station(app.load_tasks(tmp_path / "store"), tmp_path / "data", seed=0)
+    (tmp_path / "fardkost/env/tasks").mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist(rows), tmp_path / "fardkost/env/tasks/part-00000.parquet")
+    station = app.Station(app.load_tasks(tmp_path / "fardkost"), tmp_path / "data", seed=0)
     httpd = app.serve(station, port=0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", tmp_path / "data"
@@ -362,7 +362,7 @@ def test_requests_with_a_length_that_is_not_valid_are_refused(server):
 
 
 def test_a_task_set_with_a_fault_is_refused_with_the_task_and_the_reason(tmp_path):
-    def store(name, **change):
+    def folder_with(name, **change):
         spec = {**SPEC, **{k: v for k, v in change.items() if k in ("eval", "limit", "libraries")}}
         row = {"id": "t-1", "prompt": "p", "model_name": change.get("model_name", "Room"), "spec": json.dumps(spec),
                "reference_outputs": json.dumps(change.get("reference", REF))}
@@ -385,8 +385,8 @@ def test_a_task_set_with_a_fault_is_refused_with_the_task_and_the_reason(tmp_pat
              "not allowed in libraries": dict(libraries=["bad library text"])}
     for i, (reason, change) in enumerate(cases.items()):
         with pytest.raises(ValueError, match=f"Task 't-1' in .*{reason}"):
-            app.load_tasks(store(f"s{i}", **change))
-    assert len(app.load_tasks(store("good"))) == 1
+            app.load_tasks(folder_with(f"s{i}", **change))
+    assert len(app.load_tasks(folder_with("good"))) == 1
 
 
 @pytest.mark.parametrize("files, reason", [
@@ -411,12 +411,12 @@ def test_invalid_task_files_fail_loading_with_the_task_path_and_reason(tmp_path,
 def test_task_file_text_reaches_the_worker_unchanged(tmp_path, files):
     from fjallstation.image import fjallstation_task as command
 
-    folder = tmp_path / "store/env/tasks"
+    folder = tmp_path / "fardkost/env/tasks"
     folder.mkdir(parents=True)
     row = {"id": "t-files", "prompt": "p", "model_name": "Room", "spec": json.dumps({**SPEC, "hidden_files": []}),
            "reference_outputs": json.dumps(REF), "files": json.dumps(files)}
     pq.write_table(pa.Table.from_pylist([row]), folder / "part-00000.parquet")
-    station = app.Station(app.load_tasks(tmp_path / "store"), tmp_path / "rewards")
+    station = app.Station(app.load_tasks(tmp_path / "fardkost"), tmp_path / "rewards")
     task = station.sample("t-files")
     assert task.get("files", {}) == files
     command.start(task, task_file=str(tmp_path / "task.json"), data_folder=str(tmp_path / "data"))

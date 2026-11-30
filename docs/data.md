@@ -1,9 +1,9 @@
 # The data folder
 
-All data is in one folder, the store. `FJALLSTATION_STORE` names it for `Corpus()` and `Instruct()`; `fjallstation server --store` names it for the server. The default of both is `./store`.
+All data is in one folder, the Färdkost folder. `FJALLSTATION_FARDKOST` names it for `Corpus()` and `Instruct()`; `fjallstation server --fardkost` names it for the server. The default of both is `./fardkost`.
 
 ```
-store/
+fardkost/
   corpus/<set>/part-*.parquet       text
   instruct/<set>/part-*.parquet     chats
   env/tasks-<name>/part-*.parquet   tasks of Env
@@ -11,9 +11,9 @@ store/
 
 A set is a folder with one or more Parquet part files. You can have many sets and any of the three parts.
 
-## The example store
+## The example
 
-`fjallstation example ./store` copies a small store of this form into the folder: five texts, five chats and five tasks. The files are a part of the package.
+`fjallstation example ./fardkost` copies a small example of this form into the folder: five texts, five chats and five tasks. The files are a part of the package.
 
 | Part | Examples | Source |
 |---|---|---|

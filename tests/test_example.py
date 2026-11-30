@@ -12,14 +12,14 @@ from fjallstation.__main__ import main
 TASKS = ["example-heated-room", "example-heating-curve", "example-pid-controller", "example-return-pipe", "example-heat-pump"]
 
 
-def test_the_example_store_has_five_texts_five_chats_and_five_tasks(tmp_path, monkeypatch):
-    store = example.make(tmp_path / "store")
-    monkeypatch.setenv("FJALLSTATION_STORE", str(store))
+def test_the_example_has_five_texts_five_chats_and_five_tasks(tmp_path, monkeypatch):
+    folder = example.make(tmp_path / "fardkost")
+    monkeypatch.setenv("FJALLSTATION_FARDKOST", str(folder))
     texts, chats = list(fjallstation.Corpus()), fjallstation.Instruct()
     assert [t["id"] for t in texts] == [f"example-text-{i}" for i in range(1, 6)] and all(len(t["text"]) > 500 and t["source"] == "generated" for t in texts)
     assert len(chats) == 5 and all([m["role"] for m in chat["messages"]] == ["user", "assistant"] for chat in chats)
-    rows = pq.read_table(store / "env/tasks-example/part-00000.parquet").to_pylist()
-    assert [r["id"] for r in rows] == TASKS and "reference_code" not in rows[0]                 # no solution is in the example store
+    rows = pq.read_table(folder / "env/tasks-example/part-00000.parquet").to_pylist()
+    assert [r["id"] for r in rows] == TASKS and "reference_code" not in rows[0]                 # no solution is in the example
     by_id = {r["id"]: r for r in rows}
     assert by_id["example-heated-room"]["files"] is None and by_id["example-heated-room"]["credit"] is None
     for name, doi in (("example-return-pipe", "zenodo.23127439"), ("example-heat-pump", "zenodo.21157950")):      # tasks from open datasets carry their credit
@@ -30,7 +30,7 @@ def test_the_example_store_has_five_texts_five_chats_and_five_tasks(tmp_path, mo
 
 
 def test_the_server_reads_the_example_tasks_and_scores_a_result(tmp_path):
-    tasks = app.load_tasks(example.make(tmp_path / "store"))
+    tasks = app.load_tasks(example.make(tmp_path / "fardkost"))
     assert sorted(tasks) == sorted(TASKS)
     station = app.Station(tasks, tmp_path / "rewards", seed=0)
     task_file = station.sample("example-heat-pump", "http://here/v1/results")
@@ -45,11 +45,11 @@ def test_the_server_reads_the_example_tasks_and_scores_a_result(tmp_path):
 
 
 def test_the_example_goes_into_a_folder_that_has_other_sets(tmp_path):
-    other = tmp_path / "store/corpus/mine"
+    other = tmp_path / "fardkost/corpus/mine"
     other.mkdir(parents=True)
     (other / "part-00000.parquet").write_bytes(b"x")
-    example.make(tmp_path / "store")
-    assert (other / "part-00000.parquet").read_bytes() == b"x" and (tmp_path / "store/corpus/example/part-00000.parquet").exists()
+    example.make(tmp_path / "fardkost")
+    assert (other / "part-00000.parquet").read_bytes() == b"x" and (tmp_path / "fardkost/corpus/example/part-00000.parquet").exists()
 
 
 def test_a_task_file_for_one_try_has_no_ticket_and_no_reference():
@@ -69,10 +69,10 @@ def test_the_command_builds_the_image_writes_the_example_and_starts_the_server(t
     monkeypatch.setattr(image.subprocess, "run", lambda command, **kw: calls.append(command))
     main(["image"])
     assert calls == [["docker", "build", "-t", image.IMAGE, str(image.FOLDER)]]
-    main(["example", str(tmp_path / "store")])
-    assert (tmp_path / "store/env/tasks-example/part-00000.parquet").exists()
+    main(["example", str(tmp_path / "fardkost")])
+    assert (tmp_path / "fardkost/env/tasks-example/part-00000.parquet").exists()
     monkeypatch.setattr(app, "serve", lambda station, host, port: calls.append((len(station.tasks), host, port)) or type("S", (), {"serve_forever": lambda self: None})())
-    main(["server", "--store", str(tmp_path / "store"), "--data", str(tmp_path / "rewards"), "--port", "8099"])
+    main(["server", "--fardkost", str(tmp_path / "fardkost"), "--data", str(tmp_path / "rewards"), "--port", "8099"])
     assert calls[-1] == (5, "127.0.0.1", 8099)
     with pytest.raises(SystemExit):
         main([])

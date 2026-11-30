@@ -11,10 +11,10 @@
 
 ## A first episode with Python
 
-With the example store and the server of the quick start:
+With the example data and the server of the quick start:
 
 ```python
-import fjallstation                       # reads ./store, or the folder in FJALLSTATION_STORE
+import fjallstation                       # reads ./fardkost, or the folder in FJALLSTATION_FARDKOST
 
 for doc in fjallstation.Corpus():
     print(doc["text"])

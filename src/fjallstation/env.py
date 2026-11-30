@@ -80,7 +80,7 @@ def post(address: str, body: dict, timeout: int = 600) -> dict:
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"The server refused the request ({e.code}): {e.read().decode(errors='replace')[:300]}") from None
     except urllib.error.URLError as e:
-        raise ConnectionError(f"No answer from the server at {address}: {e.reason}. Start it with: fjallstation server --store <folder>") from None
+        raise ConnectionError(f"No answer from the server at {address}: {e.reason}. Start it with: fjallstation server --fardkost <folder>") from None
 
 
 class Env:
