@@ -1,4 +1,5 @@
 """fjallstation distributes data and RL environments for large-scale LLM training in the built environment.
+Each RL episode runs in an ephemeral Docker container.
 
     import fjallstation
 

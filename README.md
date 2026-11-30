@@ -2,7 +2,7 @@
 
 *"Fjällstation is the mountain station at the foot of Kebnekaise, where you prepare before the climb."*
 
-Fjällstation distributes data and RL environments for large-scale LLM training in the built environment.
+Fjällstation distributes data and RL environments for large-scale LLM training in the built environment. Each RL episode runs in an ephemeral Docker container.
 
 ## What you get
 
