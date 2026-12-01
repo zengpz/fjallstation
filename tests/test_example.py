@@ -15,7 +15,8 @@ TASKS = ["example-heated-room", "example-heating-curve", "example-pid-controller
 
 def test_the_example_has_five_texts_five_chats_and_five_tasks(tmp_path, monkeypatch):
     folder = example.make(tmp_path / "fardkost")
-    station = app.Station(app.load_tasks(folder), tmp_path / "data", rows={name: app.load_rows(folder, name) for name in app.ROWS})
+    station = app.Station({}, tmp_path / "data", fardkost=folder)
+    assert len(station.tasks) == 5
     httpd = app.serve(station, port=0)                                        # Corpus() and Instruct() get their rows from a server
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     monkeypatch.setenv("FJALLSTATION_SERVER", f"http://127.0.0.1:{httpd.server_address[1]}")

@@ -7,33 +7,51 @@ the same rule as for `Env()`.
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
+import warnings
 
 from fjallstation.env import DEFAULT_SERVER
 
 BATCH = 1000                             # rows in one request; the server gives 1000 at most
+TRIES = 6                                # requests for one batch, one second apart, when the server answers "ask again"
 
 
 def _address(url: str | None) -> str:
     return (url or os.environ.get("FJALLSTATION_SERVER") or DEFAULT_SERVER).rstrip("/")
 
 
-def _get(address: str) -> bytes:
-    try:
-        with urllib.request.urlopen(address, timeout=600) as response:
-            return response.read()
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"The server refused the request ({e.code}): {e.read().decode(errors='replace')[:300]}") from None
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"No answer from the server at {address}: {e.reason}. Start it with: fjallstation server --fardkost <folder>") from None
+def _get(address: str, with_version: bool = False):
+    """The body of the answer; with `with_version` also the version of the data that the server names."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            with urllib.request.urlopen(address, timeout=600) as response:
+                body = response.read()
+                return (body, response.headers.get("X-Data-Version")) if with_version else body
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")[:300]
+            if e.code == 503 and attempt < TRIES:                 # the data of the server changes at this moment
+                time.sleep(1.0)
+                continue
+            raise RuntimeError(f"The server refused the request ({e.code}): {text}") from None
+        except urllib.error.URLError as e:
+            raise ConnectionError(f"No answer from the server at {address}: {e.reason}. Start it with: fjallstation server --fardkost <folder>") from None
 
 
 def rows(name: str, url: str | None = None):
-    """All rows of `corpus` or `instruct` from the server, in the order of the server, one batch for each request."""
-    start = 0
+    """All rows of `corpus` or `instruct` from the server, in the order of the server, one batch for each request.
+
+    The server can take new data into use during a read. Then the read goes on in the new data at the same row
+    number, with one warning: a row can come twice or be missed.
+    """
+    start, version = 0, None
     while True:
-        lines = _get(f"{_address(url)}/v1/{name}?start={start}&count={BATCH}").splitlines()
+        body, now = _get(f"{_address(url)}/v1/{name}?start={start}&count={BATCH}", with_version=True)
+        if version is not None and now != version:
+            warnings.warn(f"The {name} data of the server changed during this read (version {version} to {now}). "
+                          f"The read goes on in the new data at row {start}; a row can come twice or be missed.", stacklevel=2)
+        version, lines = now, body.splitlines()
         if not lines:
             return
         for line in lines:

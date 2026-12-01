@@ -73,9 +73,9 @@ Stop the processes of the agent before the submission. The container is the oute
 | `POST /v1/results` | the result file | `{"reward", "omc_reward", "status", "task", "image"}` |
 | `GET /v1/corpus?start=<row>&count=<rows>` | | rows of text, one JSON object on each line: `{"id", "text", "source"}` |
 | `GET /v1/instruct?start=<row>&count=<rows>` | | chats, one JSON object on each line: `{"id", "messages"}` |
-| `GET /v1/health` | | `{"status": "ok", "tasks": <count>, "image", "corpus": <rows>, "instruct": <rows>}` |
+| `GET /v1/health` | | `{"status": "ok", "tasks": <count>, "image", "corpus": <rows>, "instruct": <rows>, "data_version"}` |
 
-The server sends at most 1,000 rows in one answer. An empty answer means that no row is left. The header `X-Total-Rows` gives the number of rows. `Corpus()` and `Instruct()` are small clients for these two requests. The full statement of the requests is in [the interface of the server](https://github.com/zengpz/fjallstation/blob/main/docs/interface.md).
+The server sends at most 1,000 rows in one answer. An empty answer means that no row is left. The header `X-Total-Rows` gives the number of rows. The server reads the rows of a request from the files, and it takes new data of the folder into use while it runs ([the data folder](https://github.com/zengpz/fjallstation/blob/main/docs/data.md)). `Corpus()` and `Instruct()` are small clients for these two requests. The full statement of the requests is in [the interface of the server](https://github.com/zengpz/fjallstation/blob/main/docs/interface.md).
 
 The server retains up to 200,000 ticket records in memory, counting both active and completed episodes. This is a record limit, not a measure of supported training throughput. When space is needed, it removes the oldest completed record. It keeps open tickets and tickets currently being scored. If all slots are active, a new task request receives HTTP 503 with a clear busy message; existing workers can still submit results. Retry the task request after a slot becomes available.
 

@@ -1,6 +1,6 @@
 # The data folder
 
-All data is in one folder, the Färdkost folder. `fjallstation server --fardkost` names it for the server; the default is `./fardkost`. The server reads the folder one time, at its start, and sends the data: `Corpus()`, `Instruct()` and `Env()` get it from the server.
+All data is in one folder, the Färdkost folder. `fjallstation server --fardkost` names it for the server; the default is `./fardkost`. The server sends the data: `Corpus()`, `Instruct()` and `Env()` get it from the server.
 
 ```
 fardkost/
@@ -9,7 +9,19 @@ fardkost/
   env/tasks-<name>/part-*.parquet   tasks of Env
 ```
 
-A set is a folder with one or more Parquet part files. You can have many sets and any of the three parts.
+A set is a folder with one or more Parquet part files. You can have many sets and any of the three parts. The name of a set has letters, digits, `-` and `_` only; the server does not read a folder with another name.
+
+## New data and large data
+
+The server looks at the folder again each 60 seconds (`--reload-seconds`). A new set, a new part file, a changed part file and a removed set come into use with no restart. An episode that is open keeps its task.
+
+- To put a new set in the place of an old one, write it into a folder such as `<set>.new` and rename it when it is complete. The server does not read `<set>.new`, because of the dot.
+- If the server cannot read a new file, it goes on with the data that it has, and the health answer names the fault.
+
+The server does not load the texts and chats into its memory. At its start it reads the end of each part file, where the numbers of rows are. For a request it reads only the row groups that hold the rows of the request. A cache with a fixed size (`--cache-mb`, default 512) keeps the row groups that were read last.
+
+- Write a part file with row groups of about 1,000 rows: `pq.write_table(table, path, row_group_size=1000)`. The server reads a row group as a whole. With one large row group, the first request is slow and the server holds the whole row group in memory.
+- The tasks are different: the server holds all tasks in its memory.
 
 ## The example
 

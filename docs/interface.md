@@ -2,7 +2,7 @@
 
 This document states what a Fjällstation server does at its HTTP interface. A program in another language can use it in place of the Python client. A server in another language must follow it, so that every client works with every server.
 
-The server reads one Färdkost folder at its start ([the data folder](https://github.com/zengpz/fjallstation/blob/main/docs/data.md)). All bodies are UTF-8. The server has no accounts and no encryption.
+The server reads one Färdkost folder ([the data folder](https://github.com/zengpz/fjallstation/blob/main/docs/data.md)). All bodies are UTF-8. The server has no accounts and no encryption.
 
 | Request | Answer |
 |---|---|
@@ -16,7 +16,10 @@ An answer with an error has a JSON body `{"error": "<text>"}`. A path that the s
 
 ## Health
 
-`GET /v1/health` answers `{"status": "ok", "tasks": <count>, "image": "<image tag>", "corpus": <rows>, "instruct": <rows>}`. The three numbers are the tasks, the rows of text and the chats that the server holds.
+`GET /v1/health` answers `{"status": "ok", "tasks": <count>, "image": "<image tag>", "corpus": <rows>, "instruct": <rows>, "data_version": {"corpus": "<version>", "instruct": "<version>", "tasks": "<version>"}}`. The three numbers are the tasks, the rows of text and the chats that the server has.
+
+- A version is a short text that names one state of the data. It changes when the server takes new, changed or removed files into use.
+- `"faults": {"<part>": "<text>"}` is in the answer only when the server could not read a changed part of the data. The server then goes on with that part as it was.
 
 ## Text and chats
 
@@ -28,6 +31,8 @@ An answer with an error has a JSON body `{"error": "<text>"}`. A path that the s
 - The rows have a fixed order: the sets of the folder by name, the part files of a set by name, the rows as they are in a file. Row numbers start at 0.
 - `start` is the first row of the answer (default 0). `count` is the number of rows (default 1000; a larger value counts as 1000). An answer has fewer rows only at the end of the data.
 - An empty body means that no row is left. The header `X-Total-Rows` gives the number of rows of the server.
+- The header `X-Data-Version` gives the version of the data that the rows are from. The row numbers are fixed for one version. When the version changes between two requests of one read, a row can come twice or be missed.
+- Code 503: the server could not read the rows at this moment, mostly because a file changes. Ask again after a second.
 - `start` below 0, `count` below 1, or a value that is not a whole number: code 400.
 
 A client reads all rows with requests for `start = 0, 1000, 2000, ...` until an answer is empty. Several workers can read different ranges at the same time.

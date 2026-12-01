@@ -22,8 +22,7 @@ def serve(tmp_path):
     started = []
 
     def start(folder):
-        rows = {name: app.load_rows(folder, name) for name in app.ROWS}
-        httpd = app.serve(app.Station({}, tmp_path / "rewards", rows=rows), port=0)
+        httpd = app.serve(app.Station({}, tmp_path / "rewards", fardkost=folder), port=0)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         started.append(httpd)
         return f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -63,7 +62,9 @@ def test_the_server_sends_the_rows_as_lines_of_json_in_batches(tmp_path, serve):
         with pytest.raises(urllib.error.HTTPError) as fault:
             get(query)
         assert fault.value.code == 400
-    assert json.load(urllib.request.urlopen(url + "/v1/health")) == {"status": "ok", "tasks": 0, "image": app.IMAGE, "corpus": 2500, "instruct": 0}
+    health = json.load(urllib.request.urlopen(url + "/v1/health"))
+    assert headers["X-Data-Version"] == health.pop("data_version")["corpus"]                            # the state of the data that the rows are from
+    assert health == {"status": "ok", "tasks": 0, "image": app.IMAGE, "corpus": 2500, "instruct": 0}
     assert [int(doc["id"]) for doc in fjallstation.Corpus(url)] == list(range(2500))                    # all batches, in order
 
 
