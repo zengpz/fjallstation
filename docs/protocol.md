@@ -14,7 +14,7 @@
 With the example data and the server of the quick start:
 
 ```python
-import fjallstation                       # reads ./fardkost, or the folder in FJALLSTATION_FARDKOST
+import fjallstation                       # talks to the server at http://127.0.0.1:8040, or at the address in FJALLSTATION_SERVER
 
 for doc in fjallstation.Corpus():
     print(doc["text"])
@@ -71,7 +71,11 @@ Stop the processes of the agent before the submission. The container is the oute
 |---|---|---|
 | `POST /v1/tasks/sample` | `{}` for a random task, or `{"task": "<task id>"}` | the task file |
 | `POST /v1/results` | the result file | `{"reward", "omc_reward", "status", "task", "image"}` |
-| `GET /v1/health` | | `{"status": "ok", "tasks": <count>, "image"}` |
+| `GET /v1/corpus?start=<row>&count=<rows>` | | rows of text, one JSON object on each line: `{"id", "text", "source"}` |
+| `GET /v1/instruct?start=<row>&count=<rows>` | | chats, one JSON object on each line: `{"id", "messages"}` |
+| `GET /v1/health` | | `{"status": "ok", "tasks": <count>, "image", "corpus": <rows>, "instruct": <rows>}` |
+
+The server sends at most 1,000 rows in one answer. An empty answer means that no row is left. The header `X-Total-Rows` gives the number of rows. `Corpus()` and `Instruct()` are small clients for these two requests. The full statement of the requests is in [the interface of the server](https://github.com/zengpz/fjallstation/blob/main/docs/interface.md).
 
 The server retains up to 200,000 ticket records in memory, counting both active and completed episodes. This is a record limit, not a measure of supported training throughput. When space is needed, it removes the oldest completed record. It keeps open tickets and tickets currently being scored. If all slots are active, a new task request receives HTTP 503 with a clear busy message; existing workers can still submit results. Retry the task request after a slot becomes available.
 
@@ -94,7 +98,8 @@ The result file: `ticket`, `address`, `task`, `image`, `status`, `omc_reward`, `
 
 ## On several machines
 
-- Start the server with `fjallstation server --host 0.0.0.0`, and give the clients its address: `fjallstation.Env(url="http://<server>:8040")` or the variable `FJALLSTATION_SERVER`.
+- Start the server with `fjallstation server --host 0.0.0.0`, and give the clients its address: `fjallstation.Env(url="http://<server>:8040")` or the variable `FJALLSTATION_SERVER`. `Corpus()` and `Instruct()` take the address in the same two ways.
+- The server sends its texts and chats to each client that asks. Give its address only to machines that may have the data.
 - Each machine that runs containers needs the task image (`fjallstation image`).
 - `fjallstation.Env()` sends the result to the server address that you gave it. The address in the task file is for a program with no configuration; behind a proxy or with HTTPS it is not right.
 - The server has no accounts, no encryption and no request rate limits. Use it on a machine or a network that you trust. It keeps the open tickets in memory, so a restart ends the open episodes.

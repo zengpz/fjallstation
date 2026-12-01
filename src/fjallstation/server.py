@@ -1,8 +1,12 @@
-"""The server side of Env: it gives tasks and it scores results. It runs no simulation.
+"""The server: it sends the texts and the chats, it gives tasks and it scores results. It runs no simulation.
 
     fjallstation server --fardkost <folder>          (or: python -m fjallstation.server --fardkost <folder>)
 
-The server reads the task sets of the Färdkost folder: `env/tasks` and each set `env/tasks-<name>`. A client asks for a task
+The server reads the Färdkost folder one time, at its start. `Corpus()` and `Instruct()` of a client get their rows
+from the server: the texts of all sets of `corpus/` and the chats of all sets of `instruct/`, each row as one line
+of JSON text, ready to train on. The server makes these lines at its start; a request is a copy of ready lines.
+
+For Env the server reads the task sets `env/tasks` and each set `env/tasks-<name>`. A client asks for a task
 and gets a task file: the prompt, the name of the image, the library files to hide, the settings that the submit
 command of the image needs, the data files of a task with measured data, a ticket for this task instance, and
 the address for the result. The container of the client tries the model of its agent and makes a result file:
@@ -13,7 +17,9 @@ the scorer reward and a short status. The reference outputs and the errors of th
     POST /v1/tasks/sample   {}  or  {"task": "<task id>"}   -> the task file: {"ticket", "address", "task", "prompt",
                                                                "model_name", "image", "hidden_files", "run"[, "files"]}
     POST /v1/results        the result file                 -> {"reward", "omc_reward", "status", "task", "image"}
-    GET  /v1/health                                          -> {"status": "ok", "tasks": <count>, "image"}
+    GET  /v1/corpus?start=<row>&count=<rows>                -> rows of text, one JSON object on each line: {"id", "text", "source"}
+    GET  /v1/instruct?start=<row>&count=<rows>              -> chats, one JSON object on each line: {"id", "messages"}
+    GET  /v1/health                                          -> {"status": "ok", "tasks": <count>, "image", "corpus": <rows>, "instruct": <rows>}
 """
 
 import argparse
@@ -29,6 +35,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pyarrow.parquet as pq
 
@@ -37,6 +44,8 @@ from fjallstation.image import IMAGE, fjallstation_task
 
 MAX_BODY_BYTES = 50_000_000              # a longer request is refused
 MAX_TICKETS = 200_000                    # active and completed records; only completed tickets can be removed
+MAX_ROWS = 1000                          # most rows of text or chats in one answer
+ROWS = {"corpus": ("id", "text", "source"), "instruct": ("id", "messages")}      # the columns of a row that the server sends
 
 
 class StationFull(RuntimeError):
@@ -102,11 +111,24 @@ def load_tasks(fardkost: Path) -> dict:
     return tasks
 
 
-class Station:
-    """The state of the server: the tasks, the open tickets and the record of the rewards."""
+def load_rows(fardkost: Path, name: str) -> list[bytes]:
+    """The rows of all sets of `corpus` or `instruct`, each as one line of JSON text that is ready to send.
 
-    def __init__(self, tasks: dict, data: Path, image: str = IMAGE, seed: int | None = None):
+    The order is fixed: the sets by name, the part files by name, the rows as they are in a file.
+    """
+    lines = []
+    for f in sorted(glob.glob(str(Path(fardkost) / name / "*" / "part-*.parquet"))):
+        for row in pq.read_table(f).to_pylist():
+            lines.append((json.dumps({column: row.get(column) for column in ROWS[name]}, ensure_ascii=False) + "\n").encode())
+    return lines
+
+
+class Station:
+    """The state of the server: the rows of text and chats, the tasks, the open tickets and the record of the rewards."""
+
+    def __init__(self, tasks: dict, data: Path, image: str = IMAGE, seed: int | None = None, rows: dict | None = None):
         self.tasks, self.image = tasks, image
+        self.rows = {name: (rows or {}).get(name, []) for name in ROWS}
         self.data = Path(data)
         self.data.mkdir(parents=True, exist_ok=True)
         self.random = random.Random(seed)
@@ -118,6 +140,8 @@ class Station:
         """A task file for one new task instance."""
         with self.lock:
             if task_id is None:
+                if not self.tasks:
+                    raise KeyError("a task: the data folder of the server has no task set")
                 task_id = self.random.choice(sorted(self.tasks))
             if task_id not in self.tasks:
                 raise KeyError(task_id)
@@ -183,10 +207,27 @@ def handler(station: Station):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path == "/v1/health":
-                self.answer(200, {"status": "ok", "tasks": len(station.tasks), "image": station.image})
-            else:
-                self.answer(404, {"error": "not found"})
+            path, _, query = self.path.partition("?")
+            if path == "/v1/health":
+                return self.answer(200, {"status": "ok", "tasks": len(station.tasks), "image": station.image,
+                                         **{name: len(lines) for name, lines in station.rows.items()}})
+            name = path.removeprefix("/v1/")
+            if name not in station.rows:
+                return self.answer(404, {"error": "not found"})
+            try:
+                wanted = parse_qs(query, strict_parsing=bool(query))
+                start, count = int(wanted.get("start", ["0"])[0]), int(wanted.get("count", [str(MAX_ROWS)])[0])
+            except ValueError:
+                start = count = -1
+            if start < 0 or count < 1:
+                return self.answer(400, {"error": "start must be a row number from 0, and count a number of rows from 1."})
+            data = b"".join(station.rows[name][start:start + min(count, MAX_ROWS)])     # the lines are ready; an empty answer is the end
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Total-Rows", str(len(station.rows[name])))
+            self.end_headers()
+            self.wfile.write(data)
 
         def do_POST(self):
             try:
@@ -231,16 +272,24 @@ def serve(station: Station, host: str = "127.0.0.1", port: int = 8040) -> Thread
 
 def main(argv: list | None = None) -> None:
     parser = argparse.ArgumentParser(prog="fjallstation server", description=__doc__.split("\n")[0])
-    parser.add_argument("--fardkost", type=Path, default=Path("fardkost"), help="the folder with the data; the server reads its env/ part (default: ./fardkost)")
+    parser.add_argument("--fardkost", type=Path, default=Path("fardkost"), help="the folder with the data: corpus/, instruct/ and env/ (default: ./fardkost)")
     parser.add_argument("--data", type=Path, default=Path("rewards"), help="folder for the reward record (default: ./rewards)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8040)
     parser.add_argument("--image", default=IMAGE, help="the image version that the clients must use")
     parser.add_argument("--seed", type=int, help="fixes the order of the sampled tasks")
     args = parser.parse_args(argv)
-    station = Station(load_tasks(args.fardkost), args.data, args.image, args.seed)
+    rows = {name: load_rows(args.fardkost, name) for name in ROWS}
+    try:
+        tasks = load_tasks(args.fardkost)
+    except FileNotFoundError:
+        if not any(rows.values()):                                # a folder with texts or chats and no task is in order
+            raise FileNotFoundError(f"No data in {args.fardkost}. The server needs corpus/, instruct/ or env/ sets (see docs/data.md).") from None
+        tasks = {}
+    station = Station(tasks, args.data, args.image, args.seed, rows)
     server = serve(station, args.host, args.port)
-    print(f"fjallstation server: {len(station.tasks)} tasks, image {station.image}, http://{args.host}:{args.port}", flush=True)
+    print(f"fjallstation server: {len(rows['corpus'])} texts, {len(rows['instruct'])} chats, {len(station.tasks)} tasks, image {station.image}, "
+          f"http://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

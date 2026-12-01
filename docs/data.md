@@ -1,6 +1,6 @@
 # The data folder
 
-All data is in one folder, the Färdkost folder. `FJALLSTATION_FARDKOST` names it for `Corpus()` and `Instruct()`; `fjallstation server --fardkost` names it for the server. The default of both is `./fardkost`.
+All data is in one folder, the Färdkost folder. `fjallstation server --fardkost` names it for the server; the default is `./fardkost`. The server reads the folder one time, at its start, and sends the data: `Corpus()`, `Instruct()` and `Env()` get it from the server.
 
 ```
 fardkost/
@@ -36,7 +36,7 @@ The two tasks from measured data use open datasets under CC BY 4.0. The task tex
 
 ## Text: `corpus`
 
-`Corpus()` gives the rows one after the other, as a streaming `datasets` object of Hugging Face.
+`Corpus()` gives the rows one after the other, as a streaming `datasets` object of Hugging Face. It gets them from the server in batches of 1,000 rows. The order is fixed: the sets by name, the part files by name, the rows as they are in a file.
 
 | Column | Content |
 |---|---|
@@ -46,7 +46,7 @@ The two tasks from measured data use open datasets under CC BY 4.0. The task tex
 
 ## Chats: `instruct`
 
-`Instruct()` gives all rows, as a `datasets` object of Hugging Face.
+`Instruct()` gives all rows, as a `datasets` object of Hugging Face. It gets them from the server, in the same order rule as the text.
 
 | Column | Content |
 |---|---|

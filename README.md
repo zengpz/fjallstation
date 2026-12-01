@@ -12,7 +12,7 @@ Fjällstation distributes data and RL environments for large-scale LLM training 
 | `fjallstation.Instruct()` | chats with questions and answers, for supervised fine-tuning (SFT) |
 | `fjallstation.Env()` | modelling tasks, for reinforcement learning with verifiable rewards (RLVR) |
 
-`Env()` runs on two more parts of the package: a task image (OpenModelica with its libraries) and a server (it gives the tasks and the rewards). The reward is verifiable: OpenModelica compiles and simulates the submitted model, and the server compares its outputs with reference values. No person and no language model judges the model.
+The three calls get their data from the server of the package (it sends the texts and the chats, and it gives the tasks and the rewards). `Env()` also runs on a task image (OpenModelica with its libraries). The reward is verifiable: OpenModelica compiles and simulates the submitted model, and the server compares its outputs with reference values. No person and no language model judges the model.
 
 You bring the data: one folder in a [simple format](https://github.com/zengpz/fjallstation/blob/main/docs/data.md). The same parts run on one workstation or on several machines.
 
@@ -61,6 +61,7 @@ A [first episode that you can run](https://github.com/zengpz/fjallstation/blob/m
 - [The data folder](https://github.com/zengpz/fjallstation/blob/main/docs/data.md): the format, the examples, and how to make tasks of your own.
 - [One episode, step by step](https://github.com/zengpz/fjallstation/blob/main/docs/protocol.md): a first episode with Python and with a shell, who runs as whom, and use on several machines.
 - [The verifiable reward](https://github.com/zengpz/fjallstation/blob/main/docs/scoring.md): the two parts of the reward and the rule behind them.
+- [The interface of the server](https://github.com/zengpz/fjallstation/blob/main/docs/interface.md): each request and its answer, for a program in another language and for another server.
 
 ## Licence
 

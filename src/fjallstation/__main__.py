@@ -2,7 +2,7 @@
 
     fjallstation image                        build the task image (needs Docker)
     fjallstation example <folder>             write a small example of the data, to try the tool kit
-    fjallstation server --fardkost <folder>   start the server that gives tasks and rewards
+    fjallstation server --fardkost <folder>   start the server that sends the data and gives tasks and rewards
 """
 
 import argparse

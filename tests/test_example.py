@@ -1,5 +1,6 @@
 import json
 import math
+import threading
 
 import pyarrow.parquet as pq
 import pytest
@@ -14,8 +15,12 @@ TASKS = ["example-heated-room", "example-heating-curve", "example-pid-controller
 
 def test_the_example_has_five_texts_five_chats_and_five_tasks(tmp_path, monkeypatch):
     folder = example.make(tmp_path / "fardkost")
-    monkeypatch.setenv("FJALLSTATION_FARDKOST", str(folder))
+    station = app.Station(app.load_tasks(folder), tmp_path / "data", rows={name: app.load_rows(folder, name) for name in app.ROWS})
+    httpd = app.serve(station, port=0)                                        # Corpus() and Instruct() get their rows from a server
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setenv("FJALLSTATION_SERVER", f"http://127.0.0.1:{httpd.server_address[1]}")
     texts, chats = list(fjallstation.Corpus()), fjallstation.Instruct()
+    httpd.shutdown()
     assert [t["id"] for t in texts] == [f"example-text-{i}" for i in range(1, 6)] and all(len(t["text"]) > 500 and t["source"] == "generated" for t in texts)
     assert len(chats) == 5 and all([m["role"] for m in chat["messages"]] == ["user", "assistant"] for chat in chats)
     rows = pq.read_table(folder / "env/tasks-example/part-00000.parquet").to_pylist()
