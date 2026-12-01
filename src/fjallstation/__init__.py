@@ -16,4 +16,4 @@ from fjallstation.data import Corpus, Instruct
 from fjallstation.env import Env
 
 __all__ = ["Corpus", "Instruct", "Env"]
-__version__ = "0.2.1"
+__version__ = "0.2.2"

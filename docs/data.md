@@ -21,7 +21,10 @@ The server looks at the folder again each 60 seconds (`--reload-seconds`). A new
 The server does not load the texts and chats into its memory. At its start it reads the end of each part file, where the numbers of rows are. For a request it reads only the row groups that hold the rows of the request. A cache with a fixed size (`--cache-mb`, default 512) keeps the row groups that were read last.
 
 - Write a part file with row groups of about 1,000 rows: `pq.write_table(table, path, row_group_size=1000)`. The server reads a row group as a whole. With one large row group, the first request is slow and the server holds the whole row group in memory.
-- The tasks are different: the server holds all tasks in its memory.
+
+The tasks work in the same way. At its start the server reads only the ids of the tasks. It reads a task from its file when a client asks for it, and the open episode holds the task until its result comes. The tasks that were used last are in the same cache.
+
+- Write a task set with one task in each row group: `pq.write_table(table, path, row_group_size=1)`. A task is a large row, and the server reads a row group as a whole.
 
 ## The example
 
@@ -95,7 +98,13 @@ The settings in `spec`:
 
 The reference values are compared at the fixed time steps: from `start_time` to `stop_time`, one for each `interval`. A value of `NaN` means that this time step is not compared.
 
-The server checks each task when it starts, and it names the task and the reason when one is not right. The rules:
+The server checks a task when it reads it for a client: at the first use of the task, not at the start. A task that is not right is not given. A random choice passes over it, a request for its id gets an error that names the task and the reason, and the health answer counts it. To check every task of a folder before you use it:
+
+```bash
+fjallstation check --fardkost ./fardkost
+```
+
+The rules:
 
 - A task id occurs one time only. The model name, the library names and the output names have the form of Modelica names; the times and the tolerance are numbers.
 - The time from `start_time` to `stop_time` is a whole number of intervals.

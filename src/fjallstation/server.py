@@ -9,6 +9,11 @@ file), and it reads from the files only the row groups that a request asks for. 
 limit for the memory of the server, and the start does not read the data. A cache with a fixed size keeps the row
 groups that were read last, as ready lines.
 
+The tasks of `Env()` work in the same way. The index has the ids of the tasks and the place of each task (file, row
+group, row). The server reads a task from its file when a client asks for it, checks it at that time, and keeps
+the tasks that were used last in the same cache. A task with a fault is not given: a random choice passes over it,
+and the health answer counts it. `fjallstation check` reads and checks every task of a folder.
+
 The server looks at the folder again at a fixed interval (`--reload-seconds`). New, changed and removed sets come
 into use while the server runs. An open episode keeps the task that it got. Each state of the data has a version,
 which the server gives in the health answer and with each answer of rows.
@@ -18,6 +23,7 @@ import argparse
 import bisect
 import glob
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -33,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+import numpy as np
 import pyarrow.parquet as pq
 
 from fjallstation import score
@@ -46,6 +53,11 @@ SET_NAME = re.compile(r"[A-Za-z0-9_-]+")  # a folder with another name is not a 
 TASK_SET = re.compile(r"tasks(-[a-z0-9-]+)?")       # the name of a task set in `env/`
 CACHE_MB = 512                           # memory for the row groups that were read last, as ready lines
 RELOAD_SECONDS = 60                      # the time between two looks at the data folder
+PICKS = 20                               # random choices of a task before the server gives up, when tasks have a fault
+
+
+class BadTask(ValueError):
+    """A task of the data folder has a fault: its settings, its files or its reference values are not right."""
 
 
 class StationFull(RuntimeError):
@@ -83,27 +95,43 @@ def check_task(row: dict, spec: dict, table: dict) -> None:
             raise ValueError(f"the reference values of {name} are missing, or their count is not the count of the times")
 
 
+def prepare(row: dict, where: str) -> dict:
+    """One row of a task set as a task that is ready to give and to score. BadTask: the row is not right."""
+    row = dict(row)
+    try:
+        spec, table = json.loads(row["spec"]), json.loads(row["reference_outputs"])
+        if row.get("files"):
+            spec["files"] = json.loads(row.pop("files"))           # the data files of a task with measured data
+        check_task(row, spec, table)
+        steps = score.time_steps(spec["eval"])            # the scoring needs the fixed time steps only
+        reference = {"time": steps} | {n: score.on_steps(table, n, steps) for n in spec["eval"]["outputs"]}
+        for name, values in reference.items():
+            finite = values[np.isfinite(values)]
+            if name != "time" and (not finite.size or finite.max() - finite.min() <= 1e-9):
+                raise ValueError(f"the reference values of {name} are constant; the error is measured against their range")
+    except (KeyError, TypeError, ValueError) as fault:
+        raise BadTask(f"Task {row.get('id')!r} in {where}: {fault}") from None
+    return {**row, "spec": spec, "reference_outputs": reference}
+
+
+def weight(task) -> int:
+    """About the bytes of memory that a ready task needs, or the text of its fault."""
+    if isinstance(task, str):
+        return 200 + len(task)
+    texts = sum(len(value) for value in task.values() if isinstance(value, str))
+    files = sum(len(text) for text in task["spec"].get("files", {}).values())
+    return 4000 + texts + files + sum(values.nbytes for values in task["reference_outputs"].values())
+
+
 def load_task_set(folder: Path) -> dict:
-    """The tasks of one set, by task id."""
+    """All tasks of one set, by task id, each one checked. This reads the whole set; the server reads single tasks."""
     tasks = {}
     for f in sorted(glob.glob(str(Path(folder) / "part-*.parquet"))):
         for row in pq.read_table(f).to_pylist():
-            try:
-                spec, table = json.loads(row["spec"]), json.loads(row["reference_outputs"])
-                if row.get("files"):
-                    spec["files"] = json.loads(row.pop("files"))           # the data files of a task with measured data
-                check_task(row, spec, table)
-                if row["id"] in tasks:
-                    raise ValueError("another task has the same id")
-                steps = score.time_steps(spec["eval"])            # the scoring needs the fixed time steps only
-                reference = {"time": steps.tolist()} | {n: score.on_steps(table, n, steps).tolist() for n in spec["eval"]["outputs"]}
-                for name, values in reference.items():
-                    finite = [v for v in values if math.isfinite(v)]
-                    if name != "time" and (not finite or max(finite) - min(finite) <= 1e-9):
-                        raise ValueError(f"the reference values of {name} are constant; the error is measured against their range")
-            except (KeyError, TypeError, ValueError) as fault:
-                raise ValueError(f"Task {row.get('id')!r} in {f}: {fault}") from None
-            tasks[row["id"]] = {**row, "spec": spec, "reference_outputs": reference}
+            task = prepare(row, f)
+            if task["id"] in tasks:
+                raise BadTask(f"Task {task['id']!r} in {f}: another task has the same id")
+            tasks[task["id"]] = task
     return tasks
 
 
@@ -162,34 +190,37 @@ def version_of(seen: tuple | None) -> str:
 
 
 class Cache:
-    """The row groups that were read last, as ready lines. The oldest ones go when the limit of bytes is reached."""
+    """What was read last, ready to use: row groups as lines, and tasks. The oldest ones go when the limit of bytes is reached."""
 
     def __init__(self, limit_bytes: int):
         self.limit, self.used, self.items, self.lock, self.making = limit_bytes, 0, OrderedDict(), threading.Lock(), {}
 
-    def get(self, key, make) -> list:
+    def get(self, key, make):
+        """The value of `key`. For a value that is not here, `make()` gives the value and its size in bytes."""
         with self.lock:
             if key in self.items:
                 self.items.move_to_end(key)
                 return self.items[key][0]
             gate = self.making.setdefault(key, threading.Lock())
-        with gate:                                               # one request reads a row group; the others wait for it
+        with gate:                                               # one request reads from the file; the others wait for it
             with self.lock:
                 if key in self.items:
                     return self.items[key][0]
             try:
-                lines = make()                                   # not under the lock of the cache: reading a file takes time
+                value, size = make()                             # not under the lock of the cache: reading a file takes time
             finally:
                 with self.lock:
                     self.making.pop(key, None)
-            size = sum(map(len, lines)) + 40 * len(lines)
-            with self.lock:
-                if key not in self.items and size <= self.limit:
-                    self.items[key] = (lines, size)
-                    self.used += size
-                    while self.used > self.limit:
-                        self.used -= self.items.popitem(last=False)[1][1]
-        return lines
+            self.put(key, value, size)
+        return value
+
+    def put(self, key, value, size: int) -> None:
+        with self.lock:
+            if key not in self.items and size <= self.limit:
+                self.items[key] = (value, size)
+                self.used += size
+                while self.used > self.limit:
+                    self.used -= self.items.popitem(last=False)[1][1]
 
 
 class Rows:
@@ -225,6 +256,10 @@ class Rows:
         values = [table.column(c).to_pylist() if c in columns else [None] * rows for c in ROWS[self.name]]
         return [(json.dumps(dict(zip(ROWS[self.name], row)), ensure_ascii=False) + "\n").encode() for row in zip(*values)]
 
+    @staticmethod
+    def sized(lines: list) -> tuple:
+        return lines, sum(map(len, lines)) + 40 * len(lines)
+
     def lines(self, start: int, count: int, cache: Cache) -> bytes:
         """The rows from `start`, `count` at most, as lines of JSON text. Past the end: nothing."""
         out, end = [], min(start + count, self.total)
@@ -234,7 +269,7 @@ class Rows:
             first = self.starts[at]
             for group, rows in enumerate(counts):
                 if first <= start < min(end, first + rows):      # the next row is in this row group
-                    lines = cache.get((path, size, changed, group), lambda: self.group_lines(path, group, rows))
+                    lines = cache.get((path, size, changed, group), lambda: self.sized(self.group_lines(path, group, rows)))
                     out += lines[start - first:end - first]
                     start = min(end, first + rows)
                 first += rows
@@ -242,20 +277,95 @@ class Rows:
         return b"".join(out)
 
 
+class Tasks:
+    """The tasks of `Env()` as an index of the Parquet files. A task is read and checked when a client asks for it.
+
+    The index has the ids of the tasks and, for each id, its file, row group and row. A file that did not change
+    keeps its entry from the index before, so a new index opens only the new and the changed files. `given` holds
+    tasks that are ready, for a station with no data folder.
+    """
+
+    def __init__(self, folder: Path | None = None, seen: tuple = (), before: "Tasks | None" = None, given: dict | None = None):
+        self.version, self.given, self.bad = version_of(seen), dict(given or {}), {}
+        known = {entry[:3]: entry[3] for entry in before.files} if before is not None else {}
+        self.files, self.where = [], {}
+        for set_name, parts in seen:
+            for part, size, changed in parts:
+                path = os.path.join(folder, set_name, part)
+                groups = known.get((path, size, changed))
+                if groups is None:
+                    groups = self.ids_in(path)
+                for group, ids in enumerate(groups):
+                    for row, task_id in enumerate(ids):
+                        if not isinstance(task_id, str) or not task_id:
+                            raise ValueError(f"A task in {path} has no id")
+                        if task_id in self.where:
+                            raise ValueError(f"Task {task_id!r} is in the data two times: in {self.files[self.where[task_id][0]][0]} and in {path}")
+                        self.where[task_id] = (len(self.files), group, row)
+                self.files.append((path, size, changed, groups))
+        self.ids = sorted({*self.where, *self.given})             # a fixed order, for a random choice with a seed
+
+    @staticmethod
+    def ids_in(path: str) -> tuple:
+        """The task ids of one part file, for each of its row groups. This reads the id column only."""
+        file = pq.ParquetFile(path)
+        ids = file.read(columns=["id"]).column("id").to_pylist()
+        counts = [file.metadata.row_group(group).num_rows for group in range(file.num_row_groups)]
+        return tuple(tuple(ids[end - count:end]) for count, end in zip(counts, itertools.accumulate(counts)))
+
+    def __len__(self) -> int:
+        return len(self.ids)
+
+    def __iter__(self):
+        return iter(self.ids)
+
+    def __contains__(self, task_id) -> bool:
+        return task_id in self.where or task_id in self.given
+
+    def task(self, task_id: str, cache: Cache) -> dict:
+        """One task, ready to give and to score. KeyError: no task has this id. BadTask: the task has a fault."""
+        if task_id in self.given:
+            return self.given[task_id]
+        if task_id not in self.where:
+            raise KeyError(task_id)
+        number, group, row = self.where[task_id]
+        path, size, changed, groups = self.files[number]
+
+        def read() -> tuple:                                     # a row group is read as a whole, so all its tasks are made ready
+            rows = pq.ParquetFile(path).read_row_group(group).to_pylist()
+            if tuple(one.get("id") for one in rows) != groups[group]:
+                raise OSError(f"{path} is not the file that the index has")
+            made = []
+            for one in rows:
+                try:
+                    made.append(prepare(one, path))
+                except BadTask as fault:
+                    made.append(str(fault))                      # the text of the fault stands in the place of the task
+            for other, task in enumerate(made):
+                if other != row:
+                    cache.put(("task", path, size, changed, group, other), task, weight(task))
+            return made[row], weight(made[row])
+
+        task = cache.get(("task", path, size, changed, group, row), read)
+        if isinstance(task, str):
+            self.bad[task_id] = task
+            raise BadTask(task)
+        return task
+
+
 class Station:
-    """The state of the server: the index of the texts and chats, the tasks, the open tickets and the record of the rewards.
+    """The state of the server: the index of the texts and chats, the index of the tasks, the open tickets and the record of the rewards.
 
     With `fardkost`, the station takes its data from this folder, and `refresh()` looks at the folder again. With no
-    folder it has the given tasks only.
+    folder it has the given tasks only: a dict of tasks that are ready, by task id.
     """
 
     def __init__(self, tasks: dict, data: Path, image: str = IMAGE, seed: int | None = None,
                  fardkost: Path | None = None, cache_mb: float = CACHE_MB):
-        self.tasks, self.image = tasks, image
+        self.tasks, self.image = Tasks(given=tasks), image
         self.fardkost = Path(fardkost) if fardkost is not None else None
         self.rows = {name: Rows(None, name) for name in ROWS}
         self.cache = Cache(int(cache_mb * 1e6))
-        self.task_sets, self.task_version = {}, version_of(None)      # for each task set: its part files and its tasks
         self.seen = {}                                # the last look at each part of the folder
         self.faults = {}                              # a part of the data that could not be read at the last look
         self.looks, self.looked, self.looking = 0, 0.0, threading.Lock()
@@ -269,13 +379,14 @@ class Station:
             self.refresh(first=True)
 
     def versions(self) -> dict:
-        return {**{name: rows.version for name, rows in self.rows.items()}, "tasks": self.task_version}
+        return {**{name: rows.version for name, rows in self.rows.items()}, "tasks": self.tasks.version}
 
     def refresh(self, first: bool = False, after: int | None = None) -> bool:
         """Look at the data folder again and take into use what changed. True when something changed.
 
-        At the start, data that cannot be read stops the server. Later, the part with such data (the texts, the chats
-        or the tasks) stays as it was, the fault is in the health answer, and the next look that differs tries again.
+        At the start, a file that cannot be read stops the server. Later, the part with such a file (the texts, the
+        chats or the tasks) stays as it was, the fault is in the health answer, and the next look that differs tries
+        again. The content of a task is not checked here: the server checks a task when it reads it.
         """
         took = False
         with self.looking:                                        # one look at a time
@@ -297,11 +408,7 @@ class Station:
                     if name in ROWS:
                         self.rows[name] = Rows(folder, name, seen or (), self.rows[name])
                     else:
-                        sets = {one: self.task_sets[one] if self.task_sets.get(one, (None,))[0] == parts else (parts, load_task_set(folder / one))
-                                for one, parts in seen or ()}             # a set with the same part files is not read again
-                        tasks = join_tasks({one: its_tasks for one, (_, its_tasks) in sets.items()})
-                        with self.lock:
-                            self.tasks, self.task_sets, self.task_version = tasks, sets, version_of(seen)
+                        self.tasks = Tasks(folder, seen or (), self.tasks)
                 except Exception as fault:
                     if first:
                         raise
@@ -313,22 +420,46 @@ class Station:
             self.looks, self.looked = self.looks + 1, time.monotonic()
         return took
 
+    def pick(self, tasks: Tasks, task_id: str | None) -> tuple:
+        """A task id and its task. With no id: a random task; a task with a fault is passed over."""
+        if task_id is not None:
+            return task_id, tasks.task(task_id, self.cache)
+        if not len(tasks):
+            raise KeyError("a task: the data folder of the server has no task set")
+        for _ in range(PICKS):
+            with self.lock:
+                picked = self.random.choice(tasks.ids)
+            if picked in tasks.bad:
+                continue
+            try:
+                return picked, tasks.task(picked, self.cache)
+            except BadTask as fault:
+                print(f"fjallstation server: a task has a fault and is not given: {fault}", file=sys.stderr, flush=True)
+        raise BadTask(f"{PICKS} random tasks in a row have a fault. Check the data folder with: fjallstation check --fardkost <folder>")
+
     def sample(self, task_id: str | None = None, address: str = "") -> dict:
         """A task file for one new task instance."""
+        for again in (False, True):
+            tasks, looks = self.tasks, self.looks
+            try:
+                task_id, task = self.pick(tasks, task_id)
+                break
+            except (KeyError, BadTask):
+                raise
+            except Exception:                                     # mostly: a file changed after the last look at the data folder
+                if again or self.fardkost is None:
+                    raise
+                time.sleep(max(0.0, 1.0 - (time.monotonic() - self.looked)))      # a look was done a moment ago: wait for the time of the next one
+                self.refresh(after=looks)
+                if self.looks == looks:
+                    raise
         with self.lock:
-            if task_id is None:
-                if not self.tasks:
-                    raise KeyError("a task: the data folder of the server has no task set")
-                task_id = self.random.choice(sorted(self.tasks))
-            if task_id not in self.tasks:
-                raise KeyError(task_id)
             while len(self.tickets) >= MAX_TICKETS:
                 if not self.completed:
                     raise StationFull(f"The server is busy: all {MAX_TICKETS} ticket slots are active. Retry when an episode finishes.")
                 del self.tickets[self.completed.popleft()]
             ticket = secrets.token_hex(12)
-            task = self.tasks[task_id]
-            self.tickets[ticket] = {"task": task_id, "row": task, "state": "open", "at": time.time()}     # the episode keeps this task when the data changes
+            self.tickets[ticket] = {"task": task_id, "row": task, "state": "open", "at": time.time()}     # the open episode holds its task
         answer = {"ticket": ticket, "address": address, "task": task_id, "prompt": task["prompt"],
                   "model_name": task["model_name"], "image": self.image, "hidden_files": task["spec"]["hidden_files"],
                   "run": score.run_part(task["spec"])}
@@ -365,6 +496,7 @@ class Station:
                 with (self.data / "rewards.jsonl").open("a", encoding="utf-8") as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 entry.update(state="done", mark=mark, answer=answer)
+                entry.pop("row", None)                            # the task is needed no more
                 self.completed.append(ticket)
         except Exception:
             with self.lock:
@@ -388,7 +520,8 @@ def handler(station: Station):
             if path == "/v1/health":
                 return self.answer(200, {"status": "ok", "tasks": len(station.tasks), "image": station.image,
                                          **{name: rows.total for name, rows in station.rows.items()},
-                                         "data_version": station.versions(), **({"faults": dict(station.faults)} if station.faults else {})})
+                                         "data_version": station.versions(), **({"faults": dict(station.faults)} if station.faults else {}),
+                                         **({"bad_tasks": len(station.tasks.bad)} if station.tasks.bad else {})})
             name = path.removeprefix("/v1/")
             if name not in station.rows:
                 return self.answer(404, {"error": "not found"})
@@ -448,8 +581,11 @@ def handler(station: Station):
                 return self.answer(409, {"error": str(e)})
             except StationFull as e:
                 return self.answer(503, {"error": str(e)})
+            except BadTask as e:
+                return self.answer(500, {"error": str(e)})
             except Exception as e:                                # no reward and no record for a fault of the server
-                return self.answer(500, {"error": f"The server could not score the result: {e}"})
+                what = "give a task" if self.path == "/v1/tasks/sample" else "score the result"
+                return self.answer(500, {"error": f"The server could not {what}: {e}"})
             self.answer(404, {"error": "not found"})
 
         def log_message(self, *args):                             # the reward record is the log
@@ -477,6 +613,40 @@ def watch(station: Station, seconds: float, stop: threading.Event | None = None)
             print(f"fjallstation server: the look at the data folder failed: {type(fault).__name__}: {fault}", file=sys.stderr, flush=True)
 
 
+def check(fardkost: Path) -> tuple:
+    """Read and check every task of a data folder, as the server does when it gives a task.
+
+    Returns one line with the numbers of the folder, and a list with the faults. The texts and chats are counted
+    from the ends of their files; their rows are not read.
+    """
+    fardkost, faults, counts, sets, tasks, places = Path(fardkost), [], {}, 0, 0, {}
+    for name in ROWS:
+        try:
+            counts[name] = Rows(fardkost / name, name, look(fardkost / name) or ()).total
+        except Exception as fault:
+            counts[name] = 0
+            faults.append(f"{name}: {type(fault).__name__}: {fault}")
+    for set_name, parts in task_look(fardkost) or ():
+        sets += 1
+        for part, _, _ in parts:
+            path = str(fardkost / "env" / set_name / part)
+            try:
+                file = pq.ParquetFile(path)
+                for group in range(file.num_row_groups):          # one row group at a time
+                    for row in file.read_row_group(group).to_pylist():
+                        tasks += 1
+                        try:
+                            task_id = prepare(row, path)["id"]
+                            if task_id in places:
+                                raise BadTask(f"Task {task_id!r} in {path}: the same id is in {places[task_id]}")
+                            places[task_id] = path
+                        except BadTask as fault:
+                            faults.append(str(fault))
+            except Exception as fault:
+                faults.append(f"{path}: {type(fault).__name__}: {fault}")
+    return f"{counts['corpus']:,} texts, {counts['instruct']:,} chats, {tasks:,} tasks in {sets} task sets", faults
+
+
 def main(argv: list | None = None) -> None:
     parser = argparse.ArgumentParser(prog="fjallstation server", description=__doc__.split("\n")[0])
     parser.add_argument("--fardkost", type=Path, default=Path("fardkost"), help="the folder with the data: corpus/, instruct/ and env/ (default: ./fardkost)")
@@ -491,7 +661,7 @@ def main(argv: list | None = None) -> None:
                         help=f"memory for the texts and chats that were read last, in megabytes (default: {CACHE_MB})")
     args = parser.parse_args(argv)
     station = Station({}, args.data, args.image, args.seed, fardkost=args.fardkost, cache_mb=args.cache_mb)
-    if not station.tasks and not any(rows.total for rows in station.rows.values()):
+    if not len(station.tasks) and not any(rows.total for rows in station.rows.values()):
         raise FileNotFoundError(f"No data in {args.fardkost}. The server needs corpus/, instruct/ or env/ sets (see docs/data.md).")
     server = serve(station, args.host, args.port)
     stop = threading.Event()

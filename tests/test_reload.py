@@ -157,12 +157,12 @@ def test_task_sets_change_while_the_server_runs_and_an_open_episode_keeps_its_ta
     more = folder / "env/tasks-more"
     more.mkdir()
     pq.write_table(pa.Table.from_pylist([{**row, "id": "one-more-room"}]), more / "part-00000.parquet")
-    before, loaded, load_task_set = station.versions()["tasks"], [], app.load_task_set
-    monkeypatch.setattr(app, "load_task_set", lambda path: loaded.append(path.name) or load_task_set(path))
+    before, opened, ids_in = station.versions()["tasks"], [], app.Tasks.ids_in
+    monkeypatch.setattr(app.Tasks, "ids_in", staticmethod(lambda path: opened.append(os.path.basename(os.path.dirname(path))) or ids_in(path)))
     assert station.refresh() is True and len(station.tasks) == 6 and station.versions()["tasks"] != before
-    assert loaded == ["tasks-more"] and station.sample("one-more-room")["task"] == "one-more-room"          # the set that did not change is not read again
+    assert opened == ["tasks-more"] and station.sample("one-more-room")["task"] == "one-more-room"          # the set that did not change is not opened again
     pq.write_table(pa.Table.from_pylist([{**row, "id": "example-heated-room"}]), more / "part-00001.parquet")       # an id that another set has
-    assert station.refresh() is False and len(station.tasks) == 6 and "two task sets" in station.faults["tasks"]
+    assert station.refresh() is False and len(station.tasks) == 6 and "is in the data two times" in station.faults["tasks"]
     os.remove(more / "part-00001.parquet")
     shutil.rmtree(folder / "env/tasks-example")
     assert station.refresh() is True and sorted(station.tasks) == ["one-more-room"] and station.faults == {}

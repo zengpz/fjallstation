@@ -3,6 +3,7 @@
     fjallstation image                        build the task image (needs Docker)
     fjallstation example <folder>             write a small example of the data, to try the tool kit
     fjallstation server --fardkost <folder>   start the server that sends the data and gives tasks and rewards
+    fjallstation check --fardkost <folder>    read and check every task of a data folder
 """
 
 import argparse
@@ -20,7 +21,17 @@ def main(argv: list | None = None) -> None:
     example = commands.add_parser("example", help="write a small example of the data")
     example.add_argument("folder", help="the folder for the data, for example ./fardkost")
     commands.add_parser("server", help="start the server; see: fjallstation server --help")
+    check = commands.add_parser("check", help="read and check every task of a data folder")
+    check.add_argument("--fardkost", default="fardkost", help="the folder with the data (default: ./fardkost)")
     args = parser.parse_args(argv)
+    if args.command == "check":
+        from fjallstation import server
+        numbers, faults = server.check(args.fardkost)
+        print(f"fjallstation check: {numbers}")
+        for fault in faults:
+            print(f"  fault: {fault}")
+        print(f"  {len(faults)} faults" if faults else "  all tasks are in order")
+        sys.exit(1 if faults else 0)
     from fjallstation import image
     if args.command == "image":
         image.build()

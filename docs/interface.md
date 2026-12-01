@@ -20,6 +20,7 @@ An answer with an error has a JSON body `{"error": "<text>"}`. A path that the s
 
 - A version is a short text that names one state of the data. It changes when the server takes new, changed or removed files into use.
 - `"faults": {"<part>": "<text>"}` is in the answer only when the server could not read a changed part of the data. The server then goes on with that part as it was.
+- `"bad_tasks": <count>` is in the answer only when the server found tasks that are not right. It finds such a task when a client asks for it, and it does not give it.
 
 ## Text and chats
 
@@ -54,6 +55,7 @@ A client reads all rows with requests for `start = 0, 1000, 2000, ...` until an 
 | `files` | for a task with data files: `{"<file name>": "<text>"}` |
 
 - A task id that the server does not have, and a request for a random task when the folder has no task set: code 404.
+- A request for the id of a task that is not right: code 500, with the reason. A request for a random task does not get such a task.
 - The server holds at most 200,000 tickets, open and completed. When it needs space it removes the oldest completed ticket. When every ticket is open or in scoring, a request for a task gets the code 503.
 - A request body that is not a JSON object: code 400. A body above 50 MB: code 413.
 
